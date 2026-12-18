@@ -216,8 +216,10 @@ function extractInvoiceNumber(text: string): string | null {
     /Din beställning:\s*#?([A-Z0-9]{8,})/,
     // inFakt (DTFtransfer): "Invoice ZB/2026/01/395", glued to the buyer's VAT number before it
     /(?:^|[^A-Za-z])Invoice\s+([A-Z]{1,4}\/\d{4}\/\d{2}\/\d+)/,
-    // Polish: "Nr: 8/4/2026/WDT/DTF"
-    /Nr\s*:?\s*([\d/]+\/\w+(?:\/\w+)?)/i,
+    // Fancywork since December 2026: "WDT/23/12/2026/DRUK"
+    /\b((?:WDT|FV)\/\d+\/\d{1,2}\/\d{4}\/[A-Z]+)\b/,
+    // Polish: "Nr: 8/4/2026/WDT/DTF" – but not the exchange-rate table, "Tabela kursów nr 245/A/NBP/2026"
+    /Nr\s*:?\s*(?!\d+\/[A-Z]\/NBP)([\d/]+\/\w+(?:\/\w+)?)/i,
     // English: "Invoice No: INV-12345"
     // Stripe invoices (Anthropic): "Invoice number9BF0758D-6501309" – the hyphen is extracted as NUL
     /Invoice\s+number\s*([A-Z0-9]{8})[\s\u0000-](\d{4,})/,

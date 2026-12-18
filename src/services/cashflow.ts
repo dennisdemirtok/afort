@@ -99,61 +99,71 @@ export function bankCategory(row: Pick<BankRow, "amount" | "name" | "message">):
 // ---- The printer ----
 
 /**
- * The printer bills everything printed in a month on one invoice after it ("18/10/2026/WDT/DRUK"),
- * paid about two weeks later. Until that invoice is in, its cost is the month's sales times the
- * share the printer has taken of sales in recent months.
+ * The printer bills what it has printed: until December 2026 once a month ("18/10/2026/WDT/DRUK"),
+ * since then per batch of orders a few times a month ("WDT/24/12/2026/DRUK"), paid within one to two
+ * weeks. What has been sold since its latest invoice is not billed yet: its cost is those sales times
+ * the share the printer's invoices have taken of sales over the last two months or so.
  */
 export const PRINTER = {
   vendor: "Fancywork DTF",
   name: "Tryckeriet",
-  monthlyInvoice: /^\d+\/(\d{1,2})\/(\d{4})\/.*DRUK$/i,
+  invoice: /DRUK/i,
   // Its payments on the statement, also when they go through a payment service ("RAFFE ECOMMERCE", "…/WDT/DRUK")
   bankText: /fancywork|\/DRUK\b/i,
   paymentDays: 14,
+  // The share is measured from an invoice at least this long before the latest one
+  minWindowDays: 60,
 };
 
-const MONTH_NAMES = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"];
-export const monthName = (month: string) => MONTH_NAMES[Number(month.slice(5, 7)) - 1];
-const nextMonth = (month: string) => {
-  const [y, m] = month.split("-").map(Number);
-  return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`;
-};
-const endOfMonth = (month: string) => addDays(`${nextMonth(month)}-01`, -1);
-/** The day the printer's invoice for a month is paid. */
-export const printerPayday = (month: string) => addDays(endOfMonth(month), PRINTER.paymentDays);
-
-/** "18/10/2026/WDT/DRUK" → "2026-10" */
-export function printerInvoiceMonth(invoiceNumber: string | null): string | null {
-  const m = (invoiceNumber || "").match(PRINTER.monthlyInvoice);
-  return m ? `${m[2]}-${pad(Number(m[1]))}` : null;
+export interface DatedAmount {
+  date: string;
+  amount: number;
 }
 
-/** Sales per month without VAT: Shopify by payout day (plus what Shopify holds, this month), customer invoices by invoice date. */
-export function salesByMonth(input: {
+/** Sales without VAT, dated: Shopify by payout day and what Shopify holds today, customer invoices by invoice date. */
+export function salesEntries(input: {
   payouts: ShopifyPayout[];
   pendingGross: number;
   todayDate: string;
   customers: { invoice_date: string | null; total: number | null; total_vat: number | null; sek_rate: number }[] | null;
   bankRows: BankRow[];
   vatRate: number;
-}): Map<string, number> {
-  const sales = new Map<string, number>();
-  const add = (month: string, amount: number) => sales.set(month, round((sales.get(month) || 0) + amount));
+}): DatedAmount[] {
   const exVat = (gross: number) => gross / (1 + input.vatRate / 100);
+  const sales: DatedAmount[] = [];
   for (const p of input.payouts) {
     if (!p.issued_at || p.shopify_status === "FAILED" || p.shopify_status === "CANCELED") continue;
-    add(p.issued_at.slice(0, 7), exVat((p.charges_gross || 0) - Math.abs(p.refunds_gross || 0)));
+    sales.push({ date: p.issued_at.slice(0, 10), amount: exVat((p.charges_gross || 0) - Math.abs(p.refunds_gross || 0)) });
   }
-  if (input.pendingGross) add(input.todayDate.slice(0, 7), exVat(input.pendingGross));
+  if (input.pendingGross) sales.push({ date: input.todayDate, amount: exVat(input.pendingGross) });
   if (input.customers) {
     for (const c of input.customers) {
       if (!c.invoice_date || c.total == null) continue;
-      add(c.invoice_date.slice(0, 7), (c.total - (c.total_vat ?? c.total - exVat(c.total))) * c.sek_rate);
+      sales.push({ date: c.invoice_date, amount: (c.total - (c.total_vat ?? c.total - exVat(c.total))) * c.sek_rate });
     }
   } else {
-    for (const r of input.bankRows) if (bankCategory(r) === "customers") add(r.date.slice(0, 7), exVat(r.amount));
+    for (const r of input.bankRows) if (bankCategory(r) === "customers") sales.push({ date: r.date, amount: exVat(r.amount) });
   }
   return sales;
+}
+
+/** The sum of what falls after `from` and up to and including `to`. */
+export const sumBetween = (list: DatedAmount[], from: string, to: string) =>
+  round(list.filter((x) => x.date > from && x.date <= to).reduce((total, x) => total + x.amount, 0));
+
+/**
+ * The printer's share of sales: what it billed after an invoice at least two months back, up to its
+ * latest invoice, against what was sold over the same days. Null without two invoices and sales.
+ */
+export function printerShareOf(invoices: DatedAmount[], sales: DatedAmount[]): { share: number; from: string; latest: string } | null {
+  const dates = [...new Set(invoices.map((i) => i.date))].sort();
+  if (dates.length < 2) return null;
+  const latest = dates[dates.length - 1];
+  const from = dates.filter((d) => d <= addDays(latest, -PRINTER.minWindowDays)).pop() || dates[0];
+  const billed = sumBetween(invoices, from, latest);
+  const sold = sumBetween(sales, from, latest);
+  if (billed <= 0 || sold <= 0) return null;
+  return { share: Math.round((billed / sold) * 1000) / 1000, from, latest };
 }
 
 // ---- Currency ----
@@ -355,9 +365,9 @@ export interface ForecastBasis {
   // Average paid to suppliers and by card per week (positive), the printer left out
   costsWeekly: number | null;
   vatRate: number;
-  // The printer's share of sales without VAT, and the months it was measured on
+  // The printer's share of sales without VAT, and the day after which it was measured
   printerShare: number | null;
-  printerMonths: string[];
+  printerSince: string | null;
 }
 
 /**
@@ -402,16 +412,12 @@ export function estimateItems(basis: ForecastBasis, items: CashItem[], todayDate
     if (quarter.dueDate <= last) estimate(quarter.dueDate, -vat, "vat", `Moms på beräknad försäljning ${quarter.label}`);
   }
 
-  // The printer's share of the estimated sales, on the invoice for the month they fall in
+  // The printer's share of each estimated sale, paid about two weeks after it
   if (basis.printerShare) {
-    const byMonth = new Map<string, number>();
-    for (const e of estimates) {
+    for (const e of [...estimates]) {
       if (e.amount <= 0 || (e.kind !== "shopify" && e.kind !== "customer")) continue;
-      const month = e.date.slice(0, 7);
-      byMonth.set(month, (byMonth.get(month) || 0) + e.amount / (1 + basis.vatRate / 100));
-    }
-    for (const [month, sales] of byMonth) {
-      if (printerPayday(month) <= last) estimate(printerPayday(month), -sales * basis.printerShare, "supplier", `${PRINTER.name} ${monthName(month)}, på beräknad försäljning`);
+      const payday = addDays(e.date, PRINTER.paymentDays);
+      if (payday <= last) estimate(payday, -(e.amount / (1 + basis.vatRate / 100)) * basis.printerShare, "supplier", `${PRINTER.name}, på beräknad försäljning`);
     }
   }
   return estimates.sort((a, b) => a.date.localeCompare(b.date));
@@ -442,7 +448,7 @@ export interface CashflowOverview {
   // "Kvar efter moms och tryck" once everything on its way has come in and gone out
   allIn: number | null;
   pipeline: { customers: number; customersOverdue: number; customersVat: number; shopify: number; suppliers: number };
-  accrued: { month: string; sales: number; cost: number; payday: string }[];
+  accrued: { since: string; sales: number; cost: number; payday: string } | null;
   lowest: ForecastWeek | null;
   quarters: VatQuarter[];
   forecast: Forecast | null;
@@ -563,8 +569,8 @@ export function cashflowOverview(settled: { invoiceIds: Set<string>; payoutIds: 
     items.push({ date: next, amount: round(pending.net), kind: "shopify", label: `Shopify, väntande försäljning (${pending.count} transaktioner)`, original: null, href: "/shopify", flag: null });
   }
 
-  // ---- The printer: the month's invoice comes after the month, so its cost builds up meanwhile ----
-  const sales = salesByMonth({
+  // ---- The printer: what has been sold since its latest invoice is not billed yet ----
+  const sales = salesEntries({
     payouts,
     pendingGross: pending?.gross || 0,
     todayDate: now,
@@ -573,36 +579,27 @@ export function cashflowOverview(settled: { invoiceIds: Set<string>; payoutIds: 
     vatRate: env.shopifyVatRate,
   });
   const eurRate = rates.get("EUR")?.rate || FALLBACK_RATES.EUR;
-  const printerInvoices = new Map<string, number>();
+  const printerInvoices: DatedAmount[] = [];
   for (const inv of invoicesFromVendor(PRINTER.vendor)) {
-    const month = printerInvoiceMonth(inv.invoice_number);
-    if (!month || inv.amount == null) continue;
+    if (!PRINTER.invoice.test(inv.invoice_number || "") || !inv.received_at || inv.amount == null || inv.amount <= 0) continue;
     const rate = inv.currency === "SEK" ? 1 : inv.currency === "EUR" ? eurRate : rates.get(inv.currency)?.rate;
-    if (rate) printerInvoices.set(month, (printerInvoices.get(month) || 0) + inv.amount * rate);
+    if (rate) printerInvoices.push({ date: inv.received_at.slice(0, 10), amount: inv.amount * rate });
   }
-  // Measured on the last three months that have both an invoice and sales
-  const measured = [...printerInvoices.keys()].filter((m) => m < now.slice(0, 7) && (sales.get(m) || 0) > 0).sort().slice(-3);
-  const printerShare = measured.length
-    ? Math.round((measured.reduce((t, m) => t + printerInvoices.get(m)!, 0) / measured.reduce((t, m) => t + sales.get(m)!, 0)) * 1000) / 1000
-    : null;
+  const measuredPrinter = printerShareOf(printerInvoices, sales);
+  const printerShare = measuredPrinter?.share ?? null;
   let printerAccrued = 0;
-  const accrued: { month: string; sales: number; cost: number; payday: string }[] = [];
-  if (printerShare) {
-    // Last month until its invoice is in, and this month so far
-    const thisMonth = now.slice(0, 7);
-    const lastMonth = addDays(`${thisMonth}-01`, -1).slice(0, 7);
-    for (const month of [lastMonth, thisMonth]) {
-      if (printerInvoices.has(month)) continue;
-      const cost = round((sales.get(month) || 0) * printerShare);
-      if (cost <= 0) continue;
-      const payday = printerPayday(month) < now ? now : printerPayday(month);
-      accrued.push({ month, sales: sales.get(month) || 0, cost, payday });
-      printerAccrued += cost;
+  let accrued: { since: string; sales: number; cost: number; payday: string } | null = null;
+  if (measuredPrinter) {
+    const sold = sumBetween(sales, measuredPrinter.latest, now);
+    const cost = round(sold * measuredPrinter.share);
+    accrued = { since: measuredPrinter.latest, sales: sold, cost, payday: addDays(now, PRINTER.paymentDays) };
+    if (cost > 0) {
+      printerAccrued = cost;
       items.push({
-        date: payday,
+        date: accrued.payday,
         amount: -cost,
         kind: "supplier",
-        label: `${PRINTER.name} ${monthName(month)}, ${Math.round(printerShare * 100)} % av försäljningen ${month === thisMonth ? "hittills" : ""}`.trim(),
+        label: `${PRINTER.name}, ${Math.round(measuredPrinter.share * 100)} % av det som sålts sedan fakturan ${measuredPrinter.latest}`,
         original: null,
         href: null,
         flag: "Beräknad",
@@ -639,7 +636,7 @@ export function cashflowOverview(settled: { invoiceIds: Set<string>; payoutIds: 
       : null,
     vatRate: env.shopifyVatRate,
     printerShare,
-    printerMonths: measured,
+    printerSince: measuredPrinter?.from ?? null,
   };
   // Without the costs a prognosis would only add income, so it waits for four weeks of statements
   const estimates = cash != null && basis.costsWeekly != null ? estimateItems(basis, items, now, FORECAST_WEEKS) : null;

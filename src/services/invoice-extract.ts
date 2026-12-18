@@ -28,6 +28,8 @@ const REMINDER_KEYWORDS = /zahlungserinnerung|\boutstanding\b|przypomnienie|påm
 const INVOICE_NUMBER_PATTERNS: RegExp[] = [
   // Fancywork: "Faktura 8/4/2026/WDT/DTF za druki DTF z dnia ..."
   /Faktura\s+([\d/]+\/[A-Z]+(?:\/[A-Z]+)?)\s+za\b/i,
+  // Fancywork since December 2026: "Faktura WDT WDT/23/12/2026/DRUK - RAFFA E-COMMERCE"
+  /\b((?:WDT|FV)\/\d+\/\d{1,2}\/\d{4}\/[A-Z]+)\b/,
   // Fancywork reminders: "Brak płatności za 21/4/2026/WDT/DTF z dnia ...", "FV WDT 2/8/2026/WDT/DTF"
   /Brak\s+płatno\S*\s+za\s+([\d/]+\/[A-Z]+(?:\/[A-Z]+)?)/i,
   /^\s*FV\s+WDT\s+([\d/]+\/[A-Z]+(?:\/[A-Z]+)?)/i,
@@ -65,6 +67,15 @@ export function isReminder(subject: string): boolean {
 /** "Creditnote 16631296 from …" – but not Blue Water's "Invoice/Creditnote 123", which is on every invoice. */
 export function isCreditNoteSubject(subject: string): boolean {
   return /(?<!invoice\/)\bcredit\s*note\b|kreditnota|kreditfaktura/i.test(subject);
+}
+
+/**
+ * An invoice named in the mail's text, for suppliers that send it in an order mail
+ * ("Zamówienie 90/11/2026/ZP, …" with "Numer faktury: WDT/7/12/2026/DRUK" in the body).
+ */
+export function invoiceNumberFromBody(text: string): string | null {
+  const m = text.match(/(?:Numer faktury|Invoice number|Fakturanummer)\s*:\s*([A-Z0-9][\w/.-]*\d[\w/.-]*)/i);
+  return m ? m[1] : null;
 }
 
 /** The invoice a credit note reduces, as named in its mail: "… for four bookings on invoice 16620131". */

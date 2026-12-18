@@ -25,6 +25,7 @@ import {
   matchRule,
   matchReceiptRule,
   receivedBeforeRule,
+  invoiceNumberFromBody,
   matchSenderRule,
   creditedInvoiceNumber,
   isCreditNoteSubject,
@@ -314,6 +315,7 @@ async function processMessage(messageId: string, mode: PollMode, labels: Labels)
 
   let rule = matchRule(from, subject, listRules("invoice"));
   let onlyIfCreditNote = false;
+  let bodyInvoiceNumber: string | null = null;
   if (rule && receivedBeforeRule(rule, receivedAt)) rule = null;
   if (!rule) {
     const receiptRule = matchReceiptRule(from, subject, listRules("receipt"));
@@ -329,6 +331,11 @@ async function processMessage(messageId: string, mode: PollMode, labels: Labels)
       ignoredMessageIds.add(messageId);
       return "skipped";
     }
+    // …and an invoice can arrive in an order mail whose text names it ("Numer faktury: WDT/7/12/2026/DRUK")
+    const parts = full.data.payload?.parts || (full.data.payload ? [full.data.payload] : []);
+    const html = findBody(parts, "text/html");
+    bodyInvoiceNumber = invoiceNumberFromBody(findBody(parts, "text/plain") || (html ? htmlToText(html) : ""));
+    if (bodyInvoiceNumber) onlyIfCreditNote = false;
   }
   const labelId = labels.invoices;
 
@@ -360,7 +367,7 @@ async function processMessage(messageId: string, mode: PollMode, labels: Labels)
   const creditNote = parsed.isCreditNote || isCreditNoteSubject(subject);
   // The subject line is more reliable than the PDF, which often yields customer numbers –
   // but in a reply about an invoice it names that invoice, not the attached credit note
-  const invoiceNumber = onlyIfCreditNote ? parsed.invoiceNumber || subjectNumber : subjectNumber || parsed.invoiceNumber;
+  const invoiceNumber = onlyIfCreditNote ? parsed.invoiceNumber || subjectNumber : bodyInvoiceNumber || subjectNumber || parsed.invoiceNumber;
   const parsedAmount = parsed.amount ?? extractAmountFromSubject(subject);
   const amount = creditNote && parsedAmount != null ? -Math.abs(parsedAmount) : parsedAmount;
   const bodyParts = full.data.payload?.parts || (full.data.payload ? [full.data.payload] : []);

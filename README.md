@@ -66,9 +66,10 @@ betalfiler (ISO 20022 pain.001) för Nordea.
   veckornas utbetalningar, kundfakturor med snittet av de 13 senaste veckorna när de skickade fakturorna tar slut (30 dagar fram),
   leverantörer och kort med snittet av de fyra senaste veckorna på kontoutdraget (eller de kända fakturorna om de är fler), och
   momsen på den beräknade försäljningen. Betalningar som redan syns på kontoutdraget räknas inte två gånger.
-  Tryckeriet (Fancywork) fakturerar en månad i taget efter månadens slut ("…/WDT/DRUK") och betalas runt den 14:e. Tills
-  fakturan kommit räknas kostnaden som försäljningen utan moms gånger tryckeriets andel de senaste tre månaderna – för det
-  som redan sålts bland kända poster och i *Kvar efter moms och tryck*, för den beräknade försäljningen i prognosen.
+  Tryckeriet (Fancywork) fakturerar det som tryckts ("…/DRUK"), sedan december 2026 per omgång beställningar med 7–14
+  dagars betalning. Det som sålts sedan senaste fakturan är inte fakturerat än: kostnaden räknas som den försäljningen utan
+  moms gånger tryckeriets andel (fakturorna mot försäljningen de senaste cirka två månaderna) – bland kända poster och i
+  *Kvar efter moms och tryck*, och för den beräknade försäljningen i prognosen, två veckor efter försäljningen.
   *Kvar när allt har kommit in* är kassan minus moms och tryck, plus obetalda kundfakturor och pengar Shopify ska betala ut,
   minus obetalda leverantörsfakturor och momsen på kundfakturorna (den blir skuld först när de betalas). Momsen är Shopify och
   kundfakturor minus momsen på svenska fakturor och kvitton; köp från andra EU-länder är omvänd skattskyldighet och tar ut sig själv.
