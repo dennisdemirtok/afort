@@ -608,7 +608,8 @@ export function matchPayoutRows(rows: BankRow[]): PayoutMatch[] {
   const dayDiff = (a: string, b: string) => Math.round((new Date(a).getTime() - new Date(b).getTime()) / 86400000);
   for (const row of rows) {
     if (row.amount <= 0) continue;
-    const mentionsShopify = /shopify/i.test(`${row.name} ${row.message}`);
+    // Nordea cuts the payer's name short: "STRIPE Shopi"
+    const mentionsShopify = /shopi|stripe/i.test(`${row.name} ${row.message}`);
     const candidates = payouts.filter((p) => {
       if (taken.has(p.id) || p.net == null || !p.issued_at) return false;
       if (Math.abs(p.net - row.amount) > 0.005) return false;
