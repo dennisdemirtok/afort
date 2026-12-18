@@ -13,7 +13,7 @@
            class="input flex-grow cursor-pointer p-1.5 file:mr-4 file:cursor-pointer file:rounded-md file:border-0 file:bg-primary-soft file:px-4 file:py-2 file:text-sm file:font-semibold file:text-primary hover:file:bg-primary/20"/>
     <button type="submit" class="btn btn-primary"><span class="icon">upload_file</span>Ladda upp och matcha</button>
   </div>
-  <p class="hint">I Nordea Business: Konton → välj konto → Exportera → CSV. Saldo och transaktioner sparas direkt till Kassaflöde. Fakturor bockas inte av förrän du bekräftar i nästa steg.</p>
+  <p class="hint">I Nordea Business: Konton → välj konto → Exportera → CSV. Saldo och transaktioner sparas direkt till Kassaflöde. Betalningar som anger fakturanummer eller OCR och stämmer med mottagare och belopp bockas av direkt, liksom Shopify-utbetalningar. Det som är osäkrare granskar du i nästa steg.</p>
 </form>
 
 <% if (result) { %>
@@ -21,12 +21,37 @@
     <span class="font-semibold text-ink"><%= result.filename %></span> ·
     <%= result.saved.added %> nya transaktioner till <a href="/cashflow" class="font-semibold text-primary hover:underline">Kassaflöde</a> ·
     <%= result.payments %> utgående betalningar ·
-    <%= result.toMark.length %> att bocka av ·
+    <%= result.autoPaid.length + result.autoPayouts.length %> bockade av direkt ·
+    <%= result.toMark.length %> att granska ·
     <%= result.alreadyPaid.length %> redan betalda ·
     <%= result.unmatched.length %> utan matchning<% if (result.payouts.length) { %> ·
-    <%= result.payouts.length %> Shopify-utbetalningar<% } %><% if (result.receiptMatches.length || result.cardsWithoutReceipt.length) { %> ·
+    <%= result.payouts.length %> Shopify-utbetalningar att granska<% } %><% if (result.receiptMatches.length || result.cardsWithoutReceipt.length) { %> ·
     <%= result.receiptMatches.length + result.cardsWithoutReceipt.length %> kortköp<% } %>
   </p>
+
+  <% if (result.autoPaid.length || result.autoPayouts.length) { %>
+    <div class="card mb-8 overflow-hidden">
+      <div class="flex items-center gap-2 border-b border-line px-6 py-4">
+        <span class="icon text-emerald-600">task_alt</span>
+        <h2 class="section-title">Bockade av direkt</h2>
+        <span class="badge badge-neutral"><%= result.autoPaid.length + result.autoPayouts.length %></span>
+      </div>
+      <ul class="divide-y divide-line text-sm">
+        <% result.autoPaid.forEach(function (m) { %>
+          <li class="flex flex-wrap items-center justify-between gap-2 px-6 py-2.5">
+            <a href="/invoices/<%= m.invoice.id %>" class="hover:text-primary"><span class="font-semibold"><%= m.invoice.vendor_name %></span> <span class="font-mono text-xs text-ink-muted"><%= m.invoice.invoice_number || m.invoice.ocr %></span></a>
+            <span class="tabular-nums text-ink-muted">betald <%= m.row.date %> · <%= h.money(Math.abs(m.row.amount), m.row.currency) %></span>
+          </li>
+        <% }); %>
+        <% result.autoPayouts.forEach(function (m) { %>
+          <li class="flex flex-wrap items-center justify-between gap-2 px-6 py-2.5">
+            <a href="/shopify" class="hover:text-primary"><span class="font-semibold">Shopify-utbetalning</span> <span class="font-mono text-xs text-ink-muted">#<%= m.payout.id %></span></a>
+            <span class="tabular-nums text-ink-muted">inbetald <%= m.row.date %> · <%= h.money(m.row.amount, m.row.currency) %></span>
+          </li>
+        <% }); %>
+      </ul>
+    </div>
+  <% } %>
 
   <form method="POST" action="/bank-upload/apply" id="apply-form">
   <% if (result.receiptMatches.length) { %>
@@ -167,8 +192,8 @@
   <% } else if (!result.payouts.length && !result.receiptMatches.length) { %>
     <div class="card mb-8 px-6 py-10 text-center">
       <span class="icon icon-xl mb-3 block text-emerald-600/70">verified</span>
-      <p class="font-display font-bold">Inget nytt att bocka av</p>
-      <p class="mt-1 text-sm text-ink-muted">Alla betalningar i filen som hör till en faktura är redan markerade som betalda.</p>
+      <p class="font-display font-bold">Inget kvar att granska</p>
+      <p class="mt-1 text-sm text-ink-muted">Alla betalningar i filen som hör till en faktura är markerade som betalda.</p>
     </div>
   <% } %>
   </form>

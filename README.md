@@ -79,8 +79,9 @@ betalfiler (ISO 20022 pain.001) för Nordea.
   Skapa en integration i Fortnox Developer Portal med behörigheten Faktura och redirect URI `https://<adress>/auth/fortnox/callback`, sätt
   `FORTNOX_CLIENT_ID` och `FORTNOX_CLIENT_SECRET` och klicka på *Koppla Fortnox*. Tills det är gjort uppskattas kundfakturornas moms ur
   bankgiroinsättningarna.
-- **Bankutdrag**: ladda upp Nordeas CSV, granska träffarna och bocka av betalda fakturor. Inbetalningar
-  som stämmer med en Shopify-utbetalning (belopp, några dagar efter) bockas av på samma sätt.
+- **Bankutdrag**: ladda upp Nordeas CSV. Betalningar som anger fakturanummer eller OCR och stämmer med mottagare och belopp
+  bockas av direkt, liksom Shopify-utbetalningar; osäkrare träffar granskar man och bockar av själv. Shopify-utbetalningar
+  känns igen på belopp och datum (några dagar efter utbetalningen).
   Kortköp ("Kortköp 260927 FACEBK *KL2BT764J4") kopplas till sina kvitton – Meta via referensnumret som står
   både på kvittot och kortköpet, övriga via butik, datum och belopp (för EUR-kvitton en rimlig kurs). Beloppet
   i SEK, bankdatumet och kursen sparas på kvittot och följer med i CSV-exporten. Kortköp utan kvitto listas

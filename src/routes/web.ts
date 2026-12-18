@@ -488,12 +488,23 @@ interface BankMatch {
 
 export function matchBankRows(rows: BankRow[]): { matches: BankMatch[]; unmatched: BankRow[] } {
   // Credit notes are never paid, so a bank row cannot belong to one
-  const invoices = (getDb().prepare("SELECT * FROM invoices WHERE invoice_number IS NOT NULL AND COALESCE(amount, 0) >= 0").all() as Invoice[]);
+  const invoices = (getDb().prepare(
+    "SELECT * FROM invoices WHERE (invoice_number IS NOT NULL OR ocr IS NOT NULL) AND COALESCE(amount, 0) >= 0"
+  ).all() as Invoice[]);
   const byNumber = new Map<string, Invoice[]>();
+  // Swedish bankgiro payments quote the OCR number instead ("597282545656251" to Fortnox Finans)
+  const byOcr = new Map<string, Invoice[]>();
   for (const inv of invoices) {
-    const key = normalizeInvoiceNumber(inv.invoice_number!);
-    if (!byNumber.has(key)) byNumber.set(key, []);
-    byNumber.get(key)!.push(inv);
+    if (inv.invoice_number) {
+      const key = normalizeInvoiceNumber(inv.invoice_number);
+      if (!byNumber.has(key)) byNumber.set(key, []);
+      byNumber.get(key)!.push(inv);
+    }
+    const ocr = (inv.ocr || "").replace(/\D/g, "");
+    if (ocr.length >= 5) {
+      if (!byOcr.has(ocr)) byOcr.set(ocr, []);
+      byOcr.get(ocr)!.push(inv);
+    }
   }
   // Longest numbers first, so "16231059" wins over a short number that happens to be contained in it
   const keysByLength = [...byNumber.keys()].filter((k) => k.length >= 6).sort((a, b) => b.length - a.length);
@@ -524,6 +535,11 @@ export function matchBankRows(rows: BankRow[]): { matches: BankMatch[]; unmatche
     if (normalized && byNumber.has(normalized)) {
       invoice = pick(byNumber.get(normalized)!, row);
       exact = true;
+    }
+    const ocr = row.message.replace(/\s/g, "");
+    if (!invoice && /^\d{5,}$/.test(ocr) && byOcr.has(ocr)) {
+      invoice = pick(byOcr.get(ocr)!, row);
+      exact = !!invoice;
     }
     if (!invoice && cleaned) {
       for (const token of cleaned.split(/[\s,;]+/)) {
@@ -757,16 +773,27 @@ router.post("/bank-upload", upload.single("csvfile"), (req: Request, res: Respon
   const saved = saveBankStatement(rows, filename);
   const { matches, unmatched } = matchBankRows(rows);
   const cards = matchReceiptRows(rows);
+  const payouts = matchPayoutRows(rows);
+
+  // A payment that quotes the invoice's number or OCR, to the right payee and with the right amount,
+  // is ticked off at once; anything less certain waits for a look below
+  const autoPaid = matches.filter((m) => !m.alreadyPaid && m.exact && !m.risky && m.warnings.length === 0);
+  for (const m of autoPaid) updateInvoice(m.invoice.id, { status: "paid", paid_at: m.row.date });
+  const autoPayouts = payouts.filter((m) => m.exact);
+  for (const m of autoPayouts) markPayoutReceived(m.payout.id, m.row.date);
+
   res.render("bank-upload", {
     result: {
       filename,
       saved,
       payments: rows.filter((r) => r.amount < 0).length,
-      toMark: matches.filter((m) => !m.alreadyPaid),
+      autoPaid,
+      autoPayouts,
+      toMark: matches.filter((m) => !m.alreadyPaid && !autoPaid.includes(m)),
       alreadyPaid: matches.filter((m) => m.alreadyPaid),
       // Card purchases are listed with the receipts instead
       unmatched: unmatched.filter((r) => !isCardPurchase(r)),
-      payouts: matchPayoutRows(rows),
+      payouts: payouts.filter((m) => !m.exact),
       receiptMatches: cards.matches,
       cardsWithoutReceipt: cards.unmatched,
     },

@@ -86,6 +86,8 @@ export function bankCategory(row: Pick<BankRow, "amount" | "name" | "message">):
   if (row.amount > 0) {
     if (/stripe|shopify/i.test(text)) return "shopify";
     if (/bankgiroins|\bBG\s*INS/i.test(text)) return "customers";
+    // Nordea now shows bankgiro deposits as a bare reference number ("311752870000056") without a name
+    if (/^\d{10,}$/.test(row.name.trim())) return "customers";
     return "otherIn";
   }
   if (/skatteverket/i.test(text)) return "tax";
