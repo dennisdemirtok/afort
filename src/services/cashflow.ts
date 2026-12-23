@@ -111,6 +111,9 @@ export const PRINTER = {
   // Its payments on the statement, also when they go through a payment service ("RAFFE ECOMMERCE", "…/WDT/DRUK")
   bankText: /fancywork|\/DRUK\b/i,
   paymentDays: 14,
+  // Customers are invoiced after their order has been printed and delivered, so the printer has
+  // often billed it already: invoice 279 is dated 23 December, its 140 m were billed on the 21st
+  customerLagDays: 7,
   // The share is measured from an invoice at least this long before the latest one
   minWindowDays: 60,
 };
@@ -120,7 +123,7 @@ export interface DatedAmount {
   amount: number;
 }
 
-/** Sales without VAT, dated: Shopify by payout day and what Shopify holds today, customer invoices by invoice date. */
+/** Sales without VAT, dated when they were printed: Shopify by payout day and what Shopify holds today, customer invoices a week before they were written. */
 export function salesEntries(input: {
   payouts: ShopifyPayout[];
   pendingGross: number;
@@ -139,7 +142,7 @@ export function salesEntries(input: {
   if (input.customers) {
     for (const c of input.customers) {
       if (!c.invoice_date || c.total == null) continue;
-      sales.push({ date: c.invoice_date, amount: (c.total - (c.total_vat ?? c.total - exVat(c.total))) * c.sek_rate });
+      sales.push({ date: addDays(c.invoice_date, -PRINTER.customerLagDays), amount: (c.total - (c.total_vat ?? c.total - exVat(c.total))) * c.sek_rate });
     }
   } else {
     for (const r of input.bankRows) if (bankCategory(r) === "customers") sales.push({ date: r.date, amount: exVat(r.amount) });
@@ -412,10 +415,16 @@ export function estimateItems(basis: ForecastBasis, items: CashItem[], todayDate
     if (quarter.dueDate <= last) estimate(quarter.dueDate, -vat, "vat", `Moms på beräknad försäljning ${quarter.label}`);
   }
 
-  // The printer's share of each estimated sale, paid about two weeks after it
+  // The printer's share of each estimated Shopify sale, paid about two weeks after it. New customer
+  // invoices are written every week and their printing is paid about then, a month before the customer pays.
   if (basis.printerShare) {
+    if (basis.customersWeekly) {
+      for (let i = 1; i < weeks; i++) {
+        estimate(addDays(first, i * 7 + 2), -(basis.customersWeekly / (1 + basis.vatRate / 100)) * basis.printerShare, "supplier", `${PRINTER.name}, på kommande kundfakturor`);
+      }
+    }
     for (const e of [...estimates]) {
-      if (e.amount <= 0 || (e.kind !== "shopify" && e.kind !== "customer")) continue;
+      if (e.amount <= 0 || e.kind !== "shopify") continue;
       const payday = addDays(e.date, PRINTER.paymentDays);
       if (payday <= last) estimate(payday, -(e.amount / (1 + basis.vatRate / 100)) * basis.printerShare, "supplier", `${PRINTER.name}, på beräknad försäljning`);
     }
