@@ -51,6 +51,10 @@ export function amountFromText(text: string): { amount: number | null; currency:
 // three amounts on invoices with VAT ("221,50 SEK55,38 SEK276,88 SEK"), minus signs on credit notes
 const BWS_AMOUNT_LINE = /\bAmount\s*\n\s*((?:-?[\d.,]+\s*SEK\s*){3,4})/i;
 
+// New Wave and its sister company Craft: "Fakt.belopp\n2.595,000,25SEK3.244,00648,75" – amount before VAT and
+// rounding, then the currency, the total and the VAT, usually without spaces between them
+const NEW_WAVE_TOTAL = /Fakt\.?\s*belopp[\s\S]{0,80}?(?<![A-Z])(SEK|EUR)\s*([\d.]*\d,\d{2})/i;
+
 const swedishNumber = (s: string) => parseFloat(s.replace(/[\s.]/g, "").replace(",", "."));
 
 /** The VAT the document states, or null when it does not say. */
@@ -64,8 +68,8 @@ export function vatFromText(text: string): number | null {
   // Fortnox invoices, one line per rate: "Moms 25% 180,00 (720,00)"
   const perRate = [...text.matchAll(/^\s*Moms\s+\d+(?:[.,]\d+)?\s*%\s+([\d \t\u00a0]+,\d{2})\s*\(/gim)];
   if (perRate.length) return Math.round(perRate.reduce((sum, m) => sum + swedishNumber(m[1]), 0) * 100) / 100;
-  // New Wave: "Moms 25,00 % av 1.079,30\n269,83"
-  const ofBase = text.match(/^\s*Moms\s+\d+(?:[.,]\d+)?\s*%\s+av\s+[\d.,]+\s*\n?\s*([\d.]*\d,\d{2})/im);
+  // New Wave and Craft: "Moms25,00% av1.079,30\n269,83"
+  const ofBase = text.match(/^\s*Moms\s*\d+(?:[.,]\d+)?\s*%\s*av\s*[\d.]*\d,\d{2}\s*([\d.]*\d,\d{2})/im);
   if (ofBase) return swedishNumber(ofBase[1]);
   // A line of its own, so that "Exkl. moms 1000,-" is not taken for the VAT: "MOMS 250,-", "Summa moms: 123,45"
   const line = text.match(/^\s*(?:summa\s+)?moms\s*:?\s*(\d[\d \t\u00a0.]*?)(?:,-|:-|,(\d{2}))\s*(?:SEK|kr)?\s*$/im);
@@ -81,6 +85,9 @@ function extractAmount(text: string): number | null {
     if (!isNaN(val) && val > 0) return val;
   }
 
+  const newWave = text.match(NEW_WAVE_TOTAL);
+  if (newWave) return swedishNumber(newWave[2]);
+
   // The amount groups below never span lines: "Total:\n1\n143,60" is a quantity and a price, not 1143,60
   const patterns = [
     // Fortnox invoices: "Exkl. moms Moms Totalt ATT BETALA\n720,00 180,00 900,00\nSEK 900,00" – the first number after the heading is without VAT
@@ -89,8 +96,6 @@ function extractAmount(text: string): number | null {
     /Totalt\s*\(inkl\.?\s*moms\)\s*:?\s*(\d[\d \u00a0]*(?:[.,]\d{1,2})?)\s*kr\b/i,
     // Meta ads receipts: "Paid\nSEK20.00" (currency before the amount)
     /\bPaid\s*\n\s*(?:SEK|EUR|USD|DKK|GBP|€|\$|£)\s?([\d,.]*\d[.,]\d{2})/,
-    // New Wave: "Fakt.belopp\n1.079,30 0,13- SEK 1.349,00" – before it come "Orderradstotal" and "Ordertotal" without VAT
-    /Fakt\.?\s*belopp[\s\S]{0,80}?\b(?:SEK|EUR)\s*([\d.]*\d,\d{2})/i,
     // Stripe invoices (Anthropic): "Amount due$62.50 USD" – "Subtotal" comes first and excludes VAT
     /\bAmount\s+(?:due|paid)\s*[$€£]([\d,]*\d\.\d{2})\s*(?:USD|EUR|GBP|SEK)\b/,
     // Google invoices: "Totalt i EUR" with the value on the next line: "16,20 €"
@@ -130,7 +135,7 @@ function extractAmount(text: string): number | null {
 }
 
 function extractDueDate(text: string): string | null {
-  // New Wave: "FF-datum\n26-11-14" (YY-MM-DD)
+  // New Wave and Craft: "FF-datum\n26-11-14" (YY-MM-DD)
   const ff = text.match(/FF-datum\s*:?\s*(\d{2})-(\d{2})-(\d{2})\b/i);
   if (ff) return `20${ff[1]}-${ff[2]}-${ff[3]}`;
 
@@ -225,6 +230,8 @@ function extractInvoiceNumber(text: string): string | null {
     /Invoice\s+number\s*([A-Z0-9]{8})[\s\u0000-](\d{4,})/,
     // Meta ads: "Invoice no. FBADS-708-106565845"
     /(?:fakturanr|faktura\s*nr|fakturanummer|invoice\s*(?:no\.?|number|#))\s*:?\s*([A-Z0-9/-]{2,30})/i,
+    // New Wave and Craft: "Faktura\n51465819"
+    /^Faktura\s*\n\s*(\d{8,9})\s*$/m,
   ];
   for (const p of patterns) {
     const m = text.match(p);
@@ -258,6 +265,10 @@ export function parseDateText(raw: string): string | null {
 }
 
 function extractIssueDate(text: string): string | null {
+  // New Wave and Craft: "Fakt.datum\n26-12-21" (YY-MM-DD)
+  const short = text.match(/Fakt\.?\s*datum\s*:?\s*(\d{2})-(\d{2})-(\d{2})\b/i);
+  if (short) return `20${short[1]}-${short[2]}-${short[3]}`;
+
   const DATE = "(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[./-]\\d{1,2}[./-]\\d{4}|\\d{1,2}\\s+[A-Za-zåäö]+\\.?,?\\s+\\d{4}|[A-Za-z]+\\s+\\d{1,2},\\s+\\d{4})";
   const match =
     // Meta ads: "Invoice/payment date\n27 Sep 2026, 07:31"
@@ -276,6 +287,9 @@ function extractVendorName(text: string): string | null {
 }
 
 function extractCurrency(text: string): string | null {
+  // Craft lists its accounts in SEK, EUR and USD – the currency of the total is the invoice's
+  const newWave = text.match(NEW_WAVE_TOTAL);
+  if (newWave) return newWave[1].toUpperCase();
   // Check for explicit currency markers
   // inFakt invoices total in € but also show the VAT "in PLN"
   if (/DO ZAPŁATY.*€/i.test(text) || /\bBrutto\s*\(EUR\)/i.test(text) || /\bEUR\b/.test(text) || /^Total[\d\s.,]+€/m.test(text)) return "EUR";
